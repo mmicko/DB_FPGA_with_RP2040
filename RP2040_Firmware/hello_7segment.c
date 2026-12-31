@@ -18,17 +18,19 @@
 #define UART_ID uart0
 #define TX_PIN 28
 #define RX_PIN 29
-#define BUFFER_SIZE 64
+#define BUFFER_SIZE 4096
 
 static uint8_t uart_buffer[BUFFER_SIZE];
-static uint8_t uart_pos;
+static uint16_t uart_pos;
 static critical_section_t crit_sec;
 
 // RX interrupt handler
 void on_uart_rx() {
     while (uart_is_readable(UART_ID)) {
-	uart_buffer[uart_pos] = uart_getc(UART_ID);
-	uart_pos++;
+	uint8_t c = uart_getc(UART_ID);
+	// Drop data when buffer is full
+	if (uart_pos < BUFFER_SIZE)
+	    uart_buffer[uart_pos++] = c;
     }
 }
 
@@ -56,9 +58,9 @@ void core1_entry() {
 int main() {
     int stdin_char;
     char tx_data = 'A';
-    uint8_t buffer_l[BUFFER_SIZE] = {0xFF};
-    uint8_t count_l = 0;
-    uint8_t i = 0;
+    static uint8_t buffer_l[BUFFER_SIZE];
+    uint16_t count_l = 0;
+    uint16_t i = 0;
 
     uart_pos = 0;
 
@@ -88,13 +90,15 @@ int main() {
     gpio_init(GPIO_KEY);
     gpio_set_dir(GPIO_KEY, GPIO_IN);
 
-    /* UART0-8-N-1-9600 */
+    /* UART0-8-N-1-115200 */
     /* Setup baudrate */
-    uart_init(UART_ID, 9600);
+    uart_init(UART_ID, 115200);
     /* Set GPIO pin 28 to UART function */
     gpio_set_function(TX_PIN, GPIO_FUNC_UART);
     /* Set GPIO pin 29 to UART function */
     gpio_set_function(RX_PIN, GPIO_FUNC_UART);
+    /* Keep line idle while FPGA is not configured */
+    gpio_pull_up(RX_PIN);
     /* Disable flow control CTS/RTS */
     uart_set_hw_flow(UART_ID, false, false);
     /* Setup data format */
@@ -130,7 +134,7 @@ int main() {
 	critical_section_exit (&crit_sec);
 	for(i = 0; i < count_l; i++)
 	{
-	    printf("%c", buffer_l[i]);
+	    putchar_raw(buffer_l[i]);
 	}
 	/*
 	** Process the data received from USB
